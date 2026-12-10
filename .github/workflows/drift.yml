@@ -1,11 +1,11 @@
 name: Detect policy drift
 
-# Mirrors the other direction: if someone edits the policy in the Socket
-# dashboard, this job notices and opens a pull request updating the file to
-# match. Merging the PR accepts the dashboard change; closing it and pushing
-# a revert to the file re-applies the repo version through the apply
-# workflow. Either way the repo and the dashboard reconverge through a
-# reviewed change.
+# If someone edits the policy in the Socket dashboard, this job notices and
+# keeps ONE pull request open that updates the file to match. Every run
+# refreshes that same PR (one branch, force-pushed), and closes it if the
+# dashboard and the file agree again. Merging the PR accepts the dashboard
+# change; closing it and pushing the intended values to the file re-applies
+# the repo version through the apply workflow.
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -19,9 +19,14 @@ concurrency:
   group: socket-policy-sync
   cancel-in-progress: false
 
+env:
+  DRIFT_BRANCH: socket-policy-drift
+  POLICY_PATH: policy/security-policy.json
+
 jobs:
   drift:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -31,23 +36,54 @@ jobs:
           SOCKET_ORG_SLUG: ${{ vars.SOCKET_ORG_SLUG }}
         run: python3 scripts/socket_policy.py pull
 
-      - name: Open a PR if the live policy differs from the file
+      - name: Open, refresh or close the drift pull request
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.ref_name }}
         run: |
-          if git diff --quiet -- policy/security-policy.json; then
-            echo "No drift: the live policy matches the file."
+          set -euo pipefail
+          existing=$(gh pr list --head "$DRIFT_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')
+
+          if git diff --quiet -- "$POLICY_PATH"; then
+            echo "No drift: the live policy matches $POLICY_PATH."
+            if [ -n "$existing" ]; then
+              gh pr close "$existing" --delete-branch \
+                --comment "The live policy matches the file again, so this drift PR is no longer needed."
+              echo "Closed drift PR #$existing."
+            fi
             exit 0
           fi
-          echo "Drift detected:"
-          git diff -- policy/security-policy.json
-          branch="policy-drift-${{ github.run_id }}"
+
+          python3 scripts/socket_policy.py diff --markdown > drift-summary.md
+          {
+            echo "The live Socket security policy no longer matches \`$POLICY_PATH\`. Someone likely changed it in the dashboard."
+            echo
+            echo "- **Merge** to accept the dashboard change into the repo."
+            echo "- **Close** and push the intended values to the file to re-apply the repo version."
+            echo
+            echo "This PR is refreshed on every drift check, so it always shows the current live policy."
+            echo
+            cat drift-summary.md
+          } > pr-body.md
+          cat drift-summary.md >> "$GITHUB_STEP_SUMMARY"
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git add policy/security-policy.json
-          git commit -m "Mirror dashboard policy change into the repo"
-          git push -u origin "$branch"
-          gh pr create \
-            --title "Policy drift: dashboard differs from the repo" \
-            --body "The live Socket security policy no longer matches policy/security-policy.json. Someone likely changed it in the dashboard. Merge to accept the dashboard change, or close this PR and push the intended values to the file so the apply workflow re-asserts them."
+          # Pin the commit dates to the base commit so the same drift on the
+          # same base always produces the same commit. Re-pushing it is then
+          # a no-op and the PR is not touched on days nothing changed.
+          base_date=$(git log -1 --format=%cI HEAD)
+          git switch -C "$DRIFT_BRANCH"
+          git add "$POLICY_PATH"
+          GIT_AUTHOR_DATE="$base_date" GIT_COMMITTER_DATE="$base_date" \
+            git commit --quiet -m "Mirror dashboard policy change into the repo"
+
+          git push --force origin "$DRIFT_BRANCH"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --body-file pr-body.md
+            echo "Refreshed drift PR #$existing."
+          else
+            gh pr create --base "$BASE_BRANCH" --head "$DRIFT_BRANCH" \
+              --title "Policy drift: dashboard differs from the repo" \
+              --body-file pr-body.md
+          fi
