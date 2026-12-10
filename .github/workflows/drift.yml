@@ -78,6 +78,12 @@ jobs:
           GIT_AUTHOR_DATE="$base_date" GIT_COMMITTER_DATE="$base_date" \
             git commit --quiet -m "Mirror dashboard policy change into the repo"
 
+          remote_sha=$(git ls-remote origin "refs/heads/$DRIFT_BRANCH" | cut -f1)
+          if [ -n "$existing" ] && [ "$remote_sha" = "$(git rev-parse HEAD)" ]; then
+            echo "Drift PR #$existing already shows the current live policy."
+            exit 0
+          fi
+
           git push --force origin "$DRIFT_BRANCH"
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --body-file pr-body.md
