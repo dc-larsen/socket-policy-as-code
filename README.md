@@ -61,9 +61,9 @@ python3 -m unittest discover -s tests              # offline unit tests
 
 - One branch, `socket-policy-drift`, one open PR at most. Each run force-pushes the branch with the current live policy and refreshes the PR description.
 - The commit is pinned to the base commit's date, so the same drift produces the same commit. On days nothing changed, the push is a no-op and the PR isn't touched.
-- When the dashboard and the file agree again (you merged the PR, or someone reverted the dashboard change), the next run closes the PR and deletes the branch.
+- When the dashboard and the file agree again, the next run cleans up: if someone reverted the dashboard change, it closes the open PR and deletes the branch; if you merged or closed the PR yourself, it deletes the leftover branch.
 - Merge the PR to accept the dashboard change. To keep the repo version instead, close the PR and push the intended values to the file; the Apply job re-asserts them.
-- PRs opened by the workflow's built-in token don't trigger other workflows, so the Check policy job won't run on the drift PR by itself. Re-run it from the Actions tab or push an empty commit if you require that check.
+- GitHub holds workflow runs on PRs opened by the workflow's built-in token until someone approves them. To see the Check policy plan on a drift PR, click **Approve workflows to run** on the PR. If you merge without approving, the held run is marked failed ("required approval but was not approved before it expired"). That is expected and doesn't affect the Apply job.
 
 ## API notes
 
