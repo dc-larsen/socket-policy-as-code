@@ -1,7 +1,7 @@
 name: Apply policy to Socket
 
 # GitHub is the source of truth. Any change to the policy file that lands on
-# main is applied to the Socket org and verified by reading it back.
+# main is validated, applied to the Socket org and verified by reading it back.
 on:
   push:
     branches: [main]
@@ -19,8 +19,12 @@ concurrency:
 jobs:
   apply:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate policy file
+        run: python3 scripts/socket_policy.py validate
 
       - name: Apply and verify
         env:

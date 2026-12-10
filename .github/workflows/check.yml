@@ -1,0 +1,35 @@
+name: Check policy
+
+# Runs on every pull request: unit tests, offline validation of the policy
+# file, and a read-only plan against the live org that shows what merging
+# would change. The plan needs the SOCKET_API_KEY secret, which GitHub does
+# not pass to pull requests from forks; those get tests and validation only.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore:
+      - policy/security-policy.json
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validate policy file
+        run: python3 scripts/socket_policy.py validate
+
+      - name: Plan against the live org
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          SOCKET_API_KEY: ${{ secrets.SOCKET_API_KEY }}
+          SOCKET_ORG_SLUG: ${{ vars.SOCKET_ORG_SLUG }}
+        run: python3 scripts/socket_policy.py plan --markdown
