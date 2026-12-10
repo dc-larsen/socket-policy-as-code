@@ -50,6 +50,11 @@ jobs:
               gh pr close "$existing" --delete-branch \
                 --comment "The live policy matches the file again, so this drift PR is no longer needed."
               echo "Closed drift PR #$existing."
+            elif git ls-remote --exit-code --heads origin "$DRIFT_BRANCH" >/dev/null; then
+              # The drift PR was merged or closed by hand, which leaves its
+              # branch behind. Nothing is pending, so remove it.
+              git push --quiet origin --delete "$DRIFT_BRANCH"
+              echo "Deleted the leftover $DRIFT_BRANCH branch."
             fi
             exit 0
           fi
